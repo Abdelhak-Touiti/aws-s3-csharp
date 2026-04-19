@@ -1,0 +1,66 @@
+// Deletes ALL S3 buckets and their objects in the specified region.
+// Buckets must be emptied before deletion, so objects are removed first.
+// WARNING: This is fully irreversible — all data will be permanently lost.
+// Change the region variable if your buckets are not in eu-west-1.
+
+using Amazon;
+using Amazon.S3;
+using Amazon.S3.Model;
+
+var region = RegionEndpoint.EUWest1;
+var s3Client = new AmazonS3Client(region);
+
+// 1. List all buckets
+var bucketsResponse = await s3Client.ListBucketsAsync();
+var buckets = bucketsResponse.Buckets;
+
+if (buckets.Count == 0)
+{
+    Console.WriteLine("No buckets found.");
+    return;
+}
+
+Console.WriteLine($"Found {buckets.Count} bucket(s). Deleting...\n");
+
+foreach (var bucket in buckets)
+{
+    Console.WriteLine($"Processing: {bucket.BucketName}");
+
+    // 2. Delete all objects inside the bucket first
+    ListObjectsV2Response objectsResponse;
+    string? continuationToken = null;
+
+    do
+    {
+        objectsResponse = await s3Client.ListObjectsV2Async(new ListObjectsV2Request
+        {
+            BucketName = bucket.BucketName,
+            ContinuationToken = continuationToken
+        });
+
+        if (objectsResponse.S3Objects.Count > 0)
+        {
+            await s3Client.DeleteObjectsAsync(new DeleteObjectsRequest
+            {
+                BucketName = bucket.BucketName,
+                Objects = objectsResponse.S3Objects
+                    .Select(o => new KeyVersion { Key = o.Key })
+                    .ToList()
+            });
+            Console.WriteLine($"  Deleted {objectsResponse.S3Objects.Count} object(s)");
+        }
+
+        continuationToken = objectsResponse.NextContinuationToken;
+
+    } while (objectsResponse.IsTruncated == true); // if bucket has 1000+ objects, loop again
+
+    // 3. Delete the bucket itself
+    await s3Client.DeleteBucketAsync(new DeleteBucketRequest
+    {
+        BucketName = bucket.BucketName
+    });
+
+    Console.WriteLine($"  Bucket deleted ✅\n");
+}
+
+Console.WriteLine("All buckets deleted.");

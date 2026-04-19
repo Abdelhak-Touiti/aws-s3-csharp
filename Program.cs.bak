@@ -1,0 +1,89 @@
+﻿using Amazon;
+using Amazon.S3;
+using Amazon.S3.Model;
+
+var bucketName = "avdelhak-demo-bucket-s3-csharp"; // new bucket name
+var region = RegionEndpoint.EUWest1;
+var s3Client = new AmazonS3Client(region);
+
+// 1. Create bucket
+try
+{
+    await s3Client.PutBucketAsync(new PutBucketRequest
+    {
+        BucketName = bucketName,
+        UseClientRegion = true
+    });
+    Console.WriteLine($"Bucket created: {bucketName}");
+}
+catch (AmazonS3Exception e) when (e.ErrorCode == "BucketAlreadyOwnedByYou")
+{
+    Console.WriteLine("Bucket already exists, continuing...");
+}
+
+// 2. Upload index.html
+await s3Client.PutObjectAsync(new PutObjectRequest
+{
+    BucketName = bucketName,
+    Key = "index.html",
+    FilePath = "index.html", // put an index.html file next to Program.cs
+    ContentType = "text/html"
+});
+Console.WriteLine("index.html uploaded");
+
+// 3. Upload image
+await s3Client.PutObjectAsync(new PutObjectRequest
+{
+    BucketName = bucketName,
+    Key = "jasmin.jpg",
+    FilePath = "jasmin.jpg", // put your jpg next to Program.cs
+    ContentType = "image/jpeg"
+});
+Console.WriteLine("jasmin.jpg uploaded");
+
+// 4. Enable static website hosting
+await s3Client.PutBucketWebsiteAsync(new PutBucketWebsiteRequest
+{
+    BucketName = bucketName,
+    WebsiteConfiguration = new WebsiteConfiguration
+    {
+        IndexDocumentSuffix = "index.html"
+    }
+});
+Console.WriteLine("Static website hosting enabled");
+
+// 5. Make bucket public (bucket policy)
+var bucketPolicy = @"{
+    ""Version"": ""2012-10-17"",
+    ""Statement"": [{
+        ""Sid"": ""PublicReadGetObject"",
+        ""Effect"": ""Allow"",
+        ""Principal"": ""*"",
+        ""Action"": ""s3:GetObject"",
+        ""Resource"": ""arn:aws:s3:::" + bucketName + @"/*""
+    }]
+}";
+
+
+
+await s3Client.PutPublicAccessBlockAsync(new PutPublicAccessBlockRequest
+{
+    BucketName = bucketName,
+    PublicAccessBlockConfiguration = new PublicAccessBlockConfiguration
+    {
+        BlockPublicAcls = false,
+        IgnorePublicAcls = false,
+        BlockPublicPolicy = false,  // this is what was blocking you
+        RestrictPublicBuckets = false
+    }
+});
+Console.WriteLine("Block Public Access disabled");
+
+await s3Client.PutBucketPolicyAsync(new PutBucketPolicyRequest
+{
+    BucketName = bucketName,
+    Policy = bucketPolicy
+});
+Console.WriteLine("Bucket policy applied - bucket is now public");
+
+Console.WriteLine($"\nWebsite URL: http://{bucketName}.s3-website.eu-west-1.amazonaws.com");

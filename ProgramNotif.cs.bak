@@ -1,0 +1,113 @@
+﻿using Amazon;
+using Amazon.S3;
+using Amazon.S3.Model;
+using Amazon.SQS;
+using Amazon.SQS.Model;
+
+var region = RegionEndpoint.EUWest1;
+var bucketName = "avdelhak-demo-bucket-s3-notif";
+var queueName = "DemoS3NotificationCsharp";
+var s3Client = new AmazonS3Client(region);
+var sqsClient = new AmazonSQSClient(region);
+
+// 0. Create bucket
+await s3Client.PutBucketAsync(new PutBucketRequest
+{
+    BucketName = bucketName,
+    UseClientRegion = true
+});
+Console.WriteLine($"Bucket created: {bucketName}");
+
+// 1. Create SQS Queue
+var createQueueResponse = await sqsClient.CreateQueueAsync(new CreateQueueRequest
+{
+    QueueName = queueName
+});
+var queueUrl = createQueueResponse.QueueUrl;
+Console.WriteLine($"Queue created: {queueUrl}");
+
+// 2. Get Queue ARN
+var queueAttrs = await sqsClient.GetQueueAttributesAsync(new GetQueueAttributesRequest
+{
+    QueueUrl = queueUrl,
+    AttributeNames = new List<string> { "QueueArn" }
+});
+var queueArn = queueAttrs.Attributes["QueueArn"];
+Console.WriteLine($"Queue ARN: {queueArn}");
+
+// 3. Set SQS policy to allow S3 to send messages
+var policy = @"{
+    ""Version"": ""2012-10-17"",
+    ""Statement"": [{
+        ""Effect"": ""Allow"",
+        ""Principal"": { ""Service"": ""s3.amazonaws.com"" },
+        ""Action"": ""sqs:SendMessage"",
+        ""Resource"": """ + queueArn + @""",
+        ""Condition"": {
+            ""ArnLike"": {
+                ""aws:SourceArn"": ""arn:aws:s3:::" + bucketName + @"""
+            }
+        }
+    }]
+}";
+
+await sqsClient.SetQueueAttributesAsync(new SetQueueAttributesRequest
+{
+    QueueUrl = queueUrl,
+    Attributes = new Dictionary<string, string> { { "Policy", policy } }
+});
+Console.WriteLine("SQS policy updated - S3 can now write to queue");
+
+// 4. Set S3 Event Notification → SQS
+await s3Client.PutBucketNotificationAsync(new PutBucketNotificationRequest
+{
+    BucketName = bucketName,
+    QueueConfigurations = new List<QueueConfiguration>
+    {
+        new QueueConfiguration
+        {
+            Id = "DemoEventNotificationCsharp",
+            Queue = queueArn,
+            Events = new List<EventType> { EventType.ObjectCreatedAll }
+        }
+    }
+});
+Console.WriteLine("S3 Event Notification configured");
+
+// 5. Upload jasmin.jpg to trigger the notification
+await s3Client.PutObjectAsync(new PutObjectRequest
+{
+    BucketName = bucketName,
+    Key = "jasmin.jpg",
+    FilePath = "jasmin.jpg",
+    ContentType = "image/jpeg"
+});
+Console.WriteLine("jasmin.jpg uploaded - event should be triggered");
+
+// 6. Wait then poll SQS for the message
+Console.WriteLine("Waiting 3 seconds for event...");
+await Task.Delay(3000);
+
+var messages = await sqsClient.ReceiveMessageAsync(new ReceiveMessageRequest
+{
+    QueueUrl = queueUrl,
+    MaxNumberOfMessages = 5,
+    WaitTimeSeconds = 5
+});
+
+if (messages.Messages.Count == 0)
+{
+    Console.WriteLine("No messages yet - try running again in a few seconds");
+}
+else
+{
+    foreach (var message in messages.Messages)
+    {
+        Console.WriteLine($"\nMessage received!");
+        Console.WriteLine(message.Body);
+
+        // Delete message after reading
+        await sqsClient.DeleteMessageAsync(queueUrl, message.ReceiptHandle);
+        Console.WriteLine("Message deleted from queue");
+    }
+}

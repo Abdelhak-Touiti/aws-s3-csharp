@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Jasmin</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      text-align: center;
+      margin: 40px;
+    }
+    img {
+      width: 400px;
+      border-radius: 8px;
+    }
+  </style>
+</head>
+<body>
+  <h1>Jasmin</h1>
+  <img src="jasmin.jpg" alt="Jasmin">
+  <p>This is a beautiful photo of Jasmin. Lorem ipsum dolor sit amet, 
+  consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore 
+  et dolore magna aliqua.</p>
+
+  <!-- CORS demo -->
+  <div id="tofetch"></div>
+  <script>
+    var tofetch = document.getElementById("tofetch");
+
+    fetch('http://avdelhak-demo-bucket-s3-csharp-cors.s3-website.eu-west-1.amazonaws.com/extra-page.html')
+      .then((response) => {
+        return response.text();
+      })
+      .then((html) => {
+        tofetch.innerHTML = html;
+      });
+  </script>
+</body>
+</html>

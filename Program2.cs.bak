@@ -1,0 +1,125 @@
+﻿// =============================================================
+// Program2.cs - CORS Demo: Second S3 Bucket
+// =============================================================
+// This script creates a SECOND S3 bucket that acts as a
+// cross-origin resource — meaning a different website (the first
+// bucket) will fetch content from it using JavaScript fetch().
+//
+// This demonstrates CORS (Cross-Origin Resource Sharing):
+//   - First bucket  → hosts index.html (the main website)
+//   - Second bucket → hosts extra-page.html (the remote content)
+//   - index.html uses fetch() to grab extra-page.html from the
+//     second bucket and inject it into the page
+//   - Without CORS configured on the second bucket, the browser
+//     would block this request (different origin = different domain)
+//
+// Steps this script performs:
+//   1. Create the second S3 bucket
+//   2. Upload extra-page.html to it
+//   3. Enable static website hosting
+//   4. Disable "Block Public Access"
+//   5. Apply a public bucket policy (so anyone can read files)
+//   6. Set CORS rules to allow GET requests from the first bucket
+// =============================================================
+
+
+using Amazon;
+using Amazon.S3;
+using Amazon.S3.Model;
+
+var secondBucketName = "avdelhak-demo-bucket-s3-csharp-cors";
+var firstBucketUrl = "http://avdelhak-demo-bucket-s3-csharp.s3-website-eu-west-1.amazonaws.com";
+var region = RegionEndpoint.EUWest1;
+var s3Client = new AmazonS3Client(region);
+
+// 1. Create second bucket
+try
+{
+    await s3Client.PutBucketAsync(new PutBucketRequest
+    {
+        BucketName = secondBucketName,
+        UseClientRegion = true
+    });
+    Console.WriteLine($"Bucket created: {secondBucketName}");
+}
+catch (AmazonS3Exception e) when (e.ErrorCode == "BucketAlreadyOwnedByYou")
+{
+    Console.WriteLine("Bucket already exists, continuing...");
+}
+
+// 2. Upload extra-page.html
+await s3Client.PutObjectAsync(new PutObjectRequest
+{
+    BucketName = secondBucketName,
+    Key = "extra-page.html",
+    FilePath = "extra-page.html", // must be in same folder as this script
+    ContentType = "text/html"
+});
+Console.WriteLine("extra-page.html uploaded");
+
+// 3. Enable static website hosting
+await s3Client.PutBucketWebsiteAsync(new PutBucketWebsiteRequest
+{
+    BucketName = secondBucketName,
+    WebsiteConfiguration = new WebsiteConfiguration
+    {
+        IndexDocumentSuffix = "index.html"
+    }
+});
+Console.WriteLine("Static website hosting enabled");
+
+// 4. Disable block public access
+await s3Client.PutPublicAccessBlockAsync(new PutPublicAccessBlockRequest
+{
+    BucketName = secondBucketName,
+    PublicAccessBlockConfiguration = new PublicAccessBlockConfiguration
+    {
+        BlockPublicAcls = false,
+        IgnorePublicAcls = false,
+        BlockPublicPolicy = false,
+        RestrictPublicBuckets = false
+    }
+});
+Console.WriteLine("Block Public Access disabled");
+
+// 5. Make bucket public
+var bucketPolicy = @"{
+    ""Version"": ""2012-10-17"",
+    ""Statement"": [{
+        ""Sid"": ""PublicReadGetObject"",
+        ""Effect"": ""Allow"",
+        ""Principal"": ""*"",
+        ""Action"": ""s3:GetObject"",
+        ""Resource"": ""arn:aws:s3:::" + secondBucketName + @"/*""
+    }]
+}";
+
+await s3Client.PutBucketPolicyAsync(new PutBucketPolicyRequest
+{
+    BucketName = secondBucketName,
+    Policy = bucketPolicy
+});
+Console.WriteLine("Bucket policy applied - bucket is now public");
+
+// 6. Set CORS to allow first bucket to fetch from this bucket
+await s3Client.PutCORSConfigurationAsync(new PutCORSConfigurationRequest
+{
+    BucketName = secondBucketName,
+    Configuration = new CORSConfiguration
+    {
+        Rules = new List<CORSRule>
+        {
+            new CORSRule
+            {
+                AllowedHeaders = new List<string> { "Authorization" },
+                AllowedMethods = new List<string> { "GET" },
+                AllowedOrigins = new List<string> { firstBucketUrl },
+                MaxAgeSeconds = 3000
+            }
+        }
+    }
+});
+Console.WriteLine("CORS configuration applied");
+
+Console.WriteLine($"\nSecond bucket URL: http://{secondBucketName}.s3-website.eu-west-1.amazonaws.com");
+Console.WriteLine($"extra-page.html is now accessible from: {firstBucketUrl}");
